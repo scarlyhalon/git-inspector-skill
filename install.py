@@ -9,9 +9,10 @@ import tempfile
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("client", choices=["workbuddy", "codebuddy", "both"])
 parser.add_argument("--root", type=Path, default=Path.home(), help="Home or project root")
+parser.add_argument("--upgrade", action="store_true", help="Keep a backup outside the skill directory")
 args = parser.parse_args()
 source = Path(__file__).resolve().parent
-files = ["SKILL.md", "scripts/inspector.py"]
+files = ["SKILL.md", "scripts/inspector.py", "scripts/review_api.py"]
 if sys.version_info < (3, 9):
     sys.exit("Python 3.9+ required")
 if not shutil.which("git"):
@@ -25,7 +26,8 @@ for client in clients:
                (source / f).read_bytes() for f in files):
             print("Already installed", target)
             continue
-        sys.exit(f"Existing skill differs. Back up and move it before reinstalling: {target}")
+        if not args.upgrade or target.is_symlink() or not target.is_dir():
+            sys.exit(f"Existing skill differs. Check the folder and use --upgrade: {target}")
     target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target.parent) as temp:
         stage = Path(temp) / "git-inspector"
@@ -34,5 +36,17 @@ for client in clients:
             shutil.copyfile(source / f, stage / f)
         subprocess.run([sys.executable, stage / files[1], "--help"],
                        check=True, stdout=subprocess.DEVNULL)
-        stage.rename(target)
+        backup = None
+        if target.exists():
+            backups = target.parent.parent / "skill-backups"
+            backups.mkdir(exist_ok=True)
+            backup = Path(tempfile.mkdtemp(prefix="git-inspector-", dir=backups)) / target.name
+            target.rename(backup)
+            print("Backup", backup)
+        try:
+            stage.rename(target)
+        except OSError:
+            if backup and not target.exists():
+                backup.rename(target)
+            raise
     print("Installed", target)
