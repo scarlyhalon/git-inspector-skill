@@ -76,7 +76,7 @@ def history():
             continue
         if opt.author and name.casefold() != opt.author.casefold():
             continue
-        if not start <= timestamp(authored if opt.date == "author" else committed) < end:
+        if not start <= timestamp(authored if date_key == "authored" else committed) < end:
             continue
         result.append(dict(hash=sha, author=name, email=email, authored=authored,
                            committed=committed, parents=parents.split(), message=msg))
@@ -137,9 +137,98 @@ def page(items):
                 more=len(items) > opt.offset + opt.limit)
 
 
+def markdown_text(value):
+    return re.sub(r"([\\|\x60*_[\]<>!~])", r"\\\1", value.replace("\n", "\\n"))
+
+
+def block(text, language):
+    fence = "\x60" * max(3, 1 + max(map(len, re.findall(r"\x60+", text)), default=0))
+    return f"\n{fence}{language}\n{text.rstrip(chr(10))}\n{fence}\n"
+
+
+def render(project, day, rows, stats, md):
+    title = f"{project} · {day}"
+    yield "# " + markdown_text(title) if md else title
+    yield ""
+    yield (f"{stats['commits']} commits · {stats['unique_paths']} paths · "
+           f"+{stats['added']} -{stats['deleted']}")
+    if stats["merges"]:
+        yield "Merge changes excluded from totals."
+    if stats["shallow"]:
+        yield "Partial history (shallow clone)."
+    for row in rows:
+        time = row[date_key][11:19]
+        label = f"{time} {row['hash'][:12]} {row['author']}"
+        yield ""
+        if md:
+            yield "## " + markdown_text(label)
+            yield block(row["message"], "text")
+            if row["files"]:
+                yield "| File | Status | + | - |\n|---|---|---:|---:|"
+        else:
+            yield label + " " + row["message"].partition("\n")[0]
+        for f in row["files"]:
+            path = (f["old_path"] + " → " if "old_path" in f else "") + f["path"]
+            status = f["status"] or "?"
+            a, d = ("—", "—") if f["added"] is None else (f["added"], f["deleted"])
+            if md:
+                yield f"| {markdown_text(path)} | {status} | {a} | {d} |"
+            else:
+                yield f"  {status} {path} +{a} -{d}"
+        if row.get("diff"):
+            yield block(row["diff"], "diff") if md else row["diff"]
+
+
+def archive(folder, rows, summary, formats):
+    project = Path(opt.path).resolve().name or "repository"
+    groups = {}
+    for row in rows:
+        groups.setdefault(row[date_key][:10], []).append(row)
+    for day, items in groups.items():
+        dest = folder / project / day[:7]
+        dest.mkdir(parents=True, exist_ok=True)
+        stats = dict(shallow=summary["shallow"], **totals(items))
+        if opt.include_diff:
+            raw = git(*SHOW, "--format=%x00%H%x00", "-p", f"-U{opt.context}", "--",
+                      *opt.file, data=hashes(items)).split("\0")
+            patches = dict(zip(raw[1::2], raw[2::2]))
+            items = [dict(r, diff=patches[r["hash"]].lstrip("\n")) for r in items]
+        stem = day
+        version = 1
+        while any((dest / f"{stem}.{fmt}").exists() for fmt in formats):
+            version += 1
+            stem = f"{day}-{version}"
+        for fmt in formats:
+            path = dest / f"{stem}.{fmt}"
+            if fmt == "patch":
+                with path.open("xb") as stream:
+                    git(*SHOW, "--format=commit %H", "-p", f"-U{opt.context}", "--",
+                        *opt.file, data=hashes(items), out=stream)
+                continue
+            with path.open("x", encoding="utf8") as stream:
+                if fmt == "json":
+                    stream.write(encode(dict(project=project, date=day, **stats)))
+                elif fmt == "jsonl":
+                    for row in items:
+                        stream.write(encode(row) + "\n")
+                else:
+                    for line in render(project, day, items, stats, fmt == "md"):
+                        stream.write(line + "\n")
+    return dict(summary, output=str(folder / project), days=len(groups), formats=sorted(formats))
+
+
 def export(rows, summary):
     folder = Path(opt.output).resolve()
-    folder.mkdir(parents=True, exist_ok=False)
+    if opt.format:
+        return archive(folder, rows, summary, formats)
+    folder.mkdir(parents=True, exist_ok=True)
+    result = archive(folder, rows, summary, {"md"})
+    root = folder
+    version = 1
+    while any((folder / name).exists() for name in ("commits.jsonl", "summary.json", "changes.patch")):
+        version += 1
+        folder = root / f"export-{version}"
+        folder.mkdir(exist_ok=True)
     with (folder / "commits.jsonl").open("w", encoding="utf8") as stream:
         for row in rows:
             stream.write(encode(row) + "\n")
@@ -149,7 +238,7 @@ def export(rows, summary):
                 git(*SHOW, "--format=commit %H", "-p", f"-U{opt.context}", "--",
                     *opt.file, data=hashes(rows), out=stream)
     (folder / "summary.json").write_text(encode(summary), encoding="utf8")
-    return dict(summary, output=str(folder))
+    return dict(result, archive=result["output"], output=str(folder))
 
 
 def query():
@@ -212,7 +301,19 @@ if __name__ == "__main__":
     parser.add_argument("--mode", choices=["compact", "summary", "detail", "patch"], default="compact")
     for key, default in (("limit", 20), ("offset", 0), ("context", 3)):
         parser.add_argument("--" + key, type=int, default=default)
+    parser.add_argument("--format", help="Comma-separated daily outputs: md,log,json,jsonl,patch")
+    parser.add_argument("--include-diff", action="store_true", help="Embed changes in md, log or jsonl")
     opt = parser.parse_args()
+    date_key = "authored" if opt.date == "author" else "committed"
+    formats = set(opt.format.split(",")) if opt.format is not None else {"md"}
+    if formats - {"md", "log", "json", "jsonl", "patch"}:
+        parser.error("Use --format md,log,json,jsonl,patch or a subset")
+    if (opt.format or opt.include_diff) and not opt.output:
+        parser.error("Export requires --output DIRECTORY")
+    if opt.include_diff and not formats.intersection({"md", "log", "jsonl"}):
+        parser.error("--include-diff needs md, log or jsonl")
+    if opt.format and opt.mode == "patch":
+        formats.add("patch")
     if bool(opt.base) != bool(opt.tip) or min(opt.offset, opt.context, opt.limit - 1) < 0:
         parser.error("Pair --base with --tip. Require limit >= 1, offset/context >= 0.")
     if opt.output and opt.action not in ("history", "log", "search"):

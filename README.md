@@ -50,7 +50,30 @@ python scripts/inspector.py diff --path PROJECT --commit HEAD --context 0 --limi
 python scripts/inspector.py --help
 ```
 
-默认遍历所有本地和远程跟踪分支，按哈希去重。不会主动 fetch，结果受本地同步时间和浅克隆深度限制。历史列表默认返回 20 条，使用 --offset 翻页。输出目录必须尚不存在。完整补丁可能包含内部源码，请保存在经批准的本地位置。
+默认遍历所有本地和远程跟踪分支，按哈希去重。不会主动 fetch，结果受本地同步时间和浅克隆深度限制。历史列表默认返回 20 条，使用 --offset 翻页。输出目录可以复用。完整补丁可能包含内部源码，请保存在经批准的本地位置。
+
+## 自动归档工作记录
+
+在原有任务中调用一次即可。把 PROJECT 换成仓库根目录，把 GitLogs 换成批准使用的本地目录。只提取 Git 记录，不生成日报或创建定时任务。
+
+```sh
+python scripts/inspector.py history --path PROJECT --output GitLogs --format md,log,json
+python scripts/inspector.py history --path PROJECT --email dev@example.org --format md --include-diff --context 0 --output GitLogs
+```
+
+例如项目 Backend 的记录会写入 `GitLogs/Backend/2026-12/2026-12-21.md` 等文件。默认按作者时间戳所带时区的日历日期分组，`--date committer` 改用提交者时间。仅为有匹配提交的日期建档。遇到重名时同批文件统一追加 -2、-3 等编号，不覆盖旧文件。导出包含全部匹配项，不受分页影响。
+
+| --format | 每日内容 |
+| --- | --- |
+| md | Markdown 汇总、完整提交消息和文件变更表 |
+| log | 单行提交标题和文件增删记录 |
+| json | 当日统计 |
+| jsonl | 每行一个完整提交和文件明细 |
+| patch | 按完整哈希分段的代码差异 |
+
+多个格式用英文逗号连接。默认不嵌入源码，`--include-diff` 将逐行差异附在 md、log 或 jsonl 中。单独的 patch 始终包含差异。合并提交展示相对第一父提交的变化，其增删量不重复计入汇总。
+
+只传 `--output` 时，默认按日生成 Markdown，并保留旧版的全量 commits.jsonl 和 summary.json。加 `--mode patch` 还会生成 changes.patch。旧版文件重名时写入 export-2 等子目录。只需要 Markdown 时请明确传 `--format md`。省略 --output 时只返回终端结果。
 
 [调用规则和字段说明](SKILL.md) · [查询脚本](scripts/inspector.py) · [安装器](install.py)
 

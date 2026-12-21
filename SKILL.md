@@ -13,6 +13,7 @@ description: 查询本地 Git 项目的分支、个人历史贡献、提交正�
 - I search --query "fix" --file src 搜标题和正文，路径按仓库根目录，可重复。I history --base main --tip topic 查 topic 独有提交。log 等同 history，diffstat 只汇总。
 - 先用 compact 默认结果 [短哈希,作者时间,作者,标题前160字符] 或 --mode summary。列表默认 20 条，more 为真时按需用 --offset 20 --limit 20 翻页，统计始终覆盖全部匹配项。
 - I history --commit HASH --mode detail 看完整正文和文件明细。I diff --commit HASH --file src/a.py --context 0 看逐行变化，或 I diff --base main --tip topic 比较两个端点。diff 按行分页。
-- 要求全量消息与逐行对比时，执行 I history --email dev@example.org --mode patch --output "<本地新目录>"。不分页，返回摘要及路径。commits.jsonl 含每个提交完整信息与文件增删，changes.patch 按 commit 完整哈希分段，summary.json 为汇总。不需要补丁可省略 --mode patch。仅在请求导出时写入，避开共享目录，不把整份补丁读入对话。
+- 用户要求生成工作记录文件时，用 I history --path "<仓库根目录>" --output "<本地目录>" --format md,log,json（路径只传一次）。格式按需选 md 完整消息和文件表、log 精简标题和文件、json 汇总、jsonl 完整逐条记录、patch 独立补丁。默认推荐 --format md。只有需要内嵌逐行变化才加 --include-diff，可配 --context 0。输出按项目/YYYY-MM/YYYY-MM-DD.扩展名归档，日期取所选时间戳原时区，重复导出加编号。days 为 0 表示没有日档。只返回摘要和位置即可。
+- 要求全量消息与逐行对比时，执行 I history --email dev@example.org --mode patch --output "<本地新目录>"。不分页，返回摘要及路径。commits.jsonl 含每个提交完整信息与文件增删，changes.patch 按 commit 完整哈希分段，summary.json 为汇总。另外会生成每日 Markdown。不需要补丁可省略 --mode patch。仅在请求导出时写入，避开共享目录，不把整份补丁读入对话。
 - 合并提交按第一父提交展示，汇总的文件和行数排除合并。二进制增删为 null。唯一文件按变化后的路径计数。
 - status 查看当前工作区，保留 Git XY 列及 ??。tags 看标签，remotes 看远端，filetypes 看当前索引扩展名。未提交状态不能证明修改日期。

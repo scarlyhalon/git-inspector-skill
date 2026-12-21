@@ -26,6 +26,41 @@ class TestSkill(unittest.TestCase):
             with self.assertRaises(subprocess.CalledProcessError):
                 run(sys.executable, ROOT / "install.py", "both", "--root", temp)
 
+    def test_daily_exports(self):
+        with tempfile.TemporaryDirectory() as temp:
+            repo = Path(temp) / "测试"
+            repo.mkdir()
+            out = Path(temp) / "records"
+            run("git", "init", "-b", "main", repo)
+            for day in ("2026-01-31", "2026-02-01"):
+                (repo / "file a").write_bytes((day + "\n").encode())
+                run("git", "-C", repo, "add", ".")
+                run("git", "-C", repo, "-c", "user.name=Example", "-c", "user.email=a@example.org",
+                    "commit", "--date", day + "T23:59:00-05:00", "-m", "edit", "-m", "正文 " + chr(96)*3)
+
+            def export(*args):
+                return json.loads(run(sys.executable, SCRIPT, "history", "--path", repo,
+                                      "--output", out, "--limit", "1", *args))
+
+            result = export("--format", "md,log,json,jsonl,patch", "--include-diff")
+            self.assertEqual(result["days"], 2)
+            for day in ("2026-01-31", "2026-02-01"):
+                base = out / repo.name / day[:7] / day
+                md = base.with_suffix(".md").read_text("utf8")
+                self.assertIn("正文", md)
+                self.assertIn("| file a |", md)
+                for ext in (".md", ".log", ".patch"):
+                    self.assertIn("+" + day, base.with_suffix(ext).read_text("utf8"))
+                self.assertIn("+" + day, json.loads(base.with_suffix(".jsonl").read_text("utf8"))["diff"])
+                self.assertEqual(json.loads(base.with_suffix(".json").read_text("utf8"))["commits"], 1)
+            self.assertFalse((out / "summary.json").exists())
+            export()
+            self.assertTrue((out / "summary.json").exists())
+            self.assertNotIn("diff --git", Path(str(base) + "-2.md").read_text("utf8"))
+            self.assertEqual(md, base.with_suffix(".md").read_text("utf8"))
+            with self.assertRaises(subprocess.CalledProcessError):
+                export("--format", "bad")
+
     def test_history(self):
         with tempfile.TemporaryDirectory() as temp:
             repo = Path(temp) / "工作 project"
